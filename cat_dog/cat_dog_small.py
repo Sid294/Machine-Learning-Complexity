@@ -2,8 +2,8 @@ import torch
 import torch.nn as nn
 import torch.optim as optim
 from torchvision import datasets, transforms
-from torch.utils.data import DataLoader
-from PIL import Image
+from torch.utils.data import DataLoader, random_split, Subset
+from PIL import Image, UnidentifiedImageError
 import os
 import kagglehub
 
@@ -17,26 +17,36 @@ dataset_path = kagglehub.dataset_download(
     "karakaggle/kaggle-cat-vs-dog-dataset"
 )
 
+image_path = os.path.join(
+    dataset_path,
+    "kagglecatsanddogs_3367a",
+    "PetImages"
+)
+
 model_save_path = "cat_dog_small.pth"
 
-transforms.Compose({
+transform = transforms.Compose({
     transforms.Resize((128, 128)),
     transforms.ToTensor()
 })
 
-cat_folder = None
-dog_folder = None
+data = datasets.ImageFolder(
+    root = image_path,
+    transform = transform
+)
 
-for root, dirs, files in os.walk(dataset_path):
-    for dir in dirs:
-        if dir.lower() == "cat":
-            cat_folder = os.path.join(root, dir)
-        elif dir.lower() == "dog":
-            dog_folder = os.path.join(root, dir)
+valid_indices = []
 
-    if cat_folder is None or dog_folder is None:
-        raise FileNotFoundError("Could not find 'cat' or 'dog' folders in the dataset.")
-print("Cat folder:", cat_folder)
-print("Dog folder:", dog_folder)
+for idx, (path, label) in enumerate(data.samples):
+    try:
+        with Image.open(path) as image:
+            image.verify()
+
+        valid_indices.append(idx)
+    except:
+        print("Skipping over invalid images: ", path)
+
+data = Subset(data, valid_indices)
+
 
 
