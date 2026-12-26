@@ -11,7 +11,7 @@
 
 ## Cat vs. Dog Identifier
 
-cat_dog_small
+**cat_dog_small**
 
  - Small neural network is saved in cat_dog_model.pth
  - Training Accuracy: 81.43%
@@ -19,7 +19,7 @@ cat_dog_small
  - Peak process RAM (RSS): 762.33 MiB
  - Model size: 8.5 MB
 
-cat_dog_large
+**cat_dog_large**
  
  - Large Resnet50 neural network is saved in cat_dog_large_model.pth
  - Training Accuracy: 90.50%
