@@ -1,6 +1,9 @@
 
 import os
+import threading
+
 import kagglehub
+import psutil
 import torch
 import torch.nn as nn
 import torch.optim as optim
@@ -8,18 +11,19 @@ import torch.optim as optim
 from PIL import Image, UnidentifiedImageError
 from torchvision import datasets, transforms
 from torch.utils.data import DataLoader, random_split, Subset
+from model import CatDogCNN
 
-DEVICE = torch.device(
-    "mps" if torch.backends.mps.is_available()
-    else "cuda" if torch.cuda.is_available()
-    else "cpu"
-)
 
-EPOCHS = 10
-BATCH_SIZE = 32
-LEARNING_RATE = 0.001
+if torch.cuda.is_available():
+    device = torch.device("cuda")
+else:
+    device = torch.device("cpu")
 
-MODEL_PATH = "cat_dog_model.pth"
+epochs = 25
+batch_size = 64
+learning_rate = 0.000999
+
+model_path = "cat_dog_model.pth"
 
 
 dataset_path = kagglehub.dataset_download(
@@ -69,68 +73,32 @@ train_data, test_data = random_split(
 
 train_loader = DataLoader(
     train_data,
-    batch_size=BATCH_SIZE,
+    batch_size=batch_size,
     shuffle=True,
     num_workers=0
 )
 
 test_loader = DataLoader(
     test_data,
-    batch_size=BATCH_SIZE,
+    batch_size=batch_size,
     shuffle=False,
     num_workers=0
 )
 
-class CatDogCNN(nn.Module):
-
-    def __init__(self):
-        super().__init__()
-
-        self.conv = nn.Sequential(
-
-            # Layer 1
-            nn.Conv2d(3, 16, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-
-            # Layer 2
-            nn.Conv2d(16, 32, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2),
-
-            # Layer 3
-            nn.Conv2d(32, 64, kernel_size=3, padding=1),
-            nn.ReLU(),
-            nn.MaxPool2d(2)
-
-        )
-
-        self.fc = nn.Sequential(
-            nn.Flatten(),
-            nn.Linear(64 * 16 * 16, 128),
-            nn.ReLU(),
-            nn.Linear(128, 2)
-        )
-
-    def forward(self, x):
-        x = self.conv(x)
-        x = self.fc(x)
-        return x
-
-model = CatDogCNN().to(DEVICE)
+model = CatDogCNN().to(device)
 
 criterion = nn.CrossEntropyLoss()
 
 optimizer = optim.Adam(
     model.parameters(),
-    lr=LEARNING_RATE
+    lr=learning_rate
 )
 
 def train():
 
-    print("\nStarting CNN training...\n")
+    print("\nStarting training...\n")
 
-    for epoch in range(EPOCHS):
+    for epoch in range(epochs):
 
         model.train()
 
@@ -138,8 +106,8 @@ def train():
 
         for images, labels in train_loader:
 
-            images = images.to(DEVICE)
-            labels = labels.to(DEVICE)
+            images = images.to(device)
+            labels = labels.to(device)
 
             optimizer.zero_grad()
 
@@ -156,7 +124,7 @@ def train():
         average_loss = running_loss / len(train_loader)
 
         print(
-            f"Epoch [{epoch + 1}/{EPOCHS}] "
+            f"Epoch [{epoch + 1}/{epochs}] "
             f"Loss: {average_loss:.4f}"
         )
 
@@ -171,8 +139,8 @@ def test():
 
         for images, labels in test_loader:
 
-            images = images.to(DEVICE)
-            labels = labels.to(DEVICE)
+            images = images.to(device)
+            labels = labels.to(device)
 
             outputs = model(images)
 
@@ -182,6 +150,7 @@ def test():
             total += labels.size(0)
 
     accuracy = 100 * correct / total
+    print(f"\nTest Accuracy: {accuracy:.2f}%")
 
 def predict(image_path):
 
@@ -191,7 +160,7 @@ def predict(image_path):
 
     image = transform(image)
 
-    image = image.unsqueeze(0).to(DEVICE)
+    image = image.unsqueeze(0).to(device)
 
     with torch.no_grad():
 
@@ -211,13 +180,35 @@ def predict(image_path):
 
     print(f"Confidence: {confidence:.2f}%")
 
+
+def sample_peak_memory(process, stop_event, peak_memory):
+    while not stop_event.is_set():
+        peak_memory[0] = max(peak_memory[0], process.memory_info().rss)
+        stop_event.wait(0.1)
+
+
 if __name__ == "__main__":
+    process = psutil.Process()
+    peak_memory = [process.memory_info().rss]
+    stop_memory_monitor = threading.Event()
+    memory_monitor = threading.Thread(
+        target=sample_peak_memory,
+        args=(process, stop_memory_monitor, peak_memory),
+        daemon=True
+    )
+    memory_monitor.start()
 
-    train()
+    try:
+        train()
 
-    test()
+        test()
 
-    torch.save(model.state_dict(), MODEL_PATH)
+        torch.save(model.state_dict(), model_path)
 
-    print("\nModel saved to:", MODEL_PATH)
-
+        print("\nModel saved to:", model_path)
+    finally:
+        stop_memory_monitor.set()
+        memory_monitor.join()
+        peak_memory[0] = max(peak_memory[0], process.memory_info().rss)
+        peak_memory_mib = peak_memory[0] / (1024 ** 2)
+        print(f"Peak process RAM (RSS): {peak_memory_mib:.2f} MiB")
